@@ -310,8 +310,8 @@
     private bool searchLoading;
     private WorkspaceSearchResults? searchFilter;
     private bool IsSearchActive => searchFilter is not null;
-    private IReadOnlyList<Topic> VisibleFeed => searchFilter is null ? feed
-        : feed.Where(t => searchFilter.TopicIds.Contains(t.Id)).ToArray();
+    private IReadOnlyList<Topic> VisibleFeed => searchFilter is { } filter
+        ? feed.Where(t => filter.TopicIds.Contains(t.Id)).ToArray() : feed;
     private string FeedCountText => IsSearchActive ? $"{VisibleFeed.Count} / {feed.Count} topics"
         : $"{feed.Count} topic{(feed.Count == 1 ? "" : "s")}";
     private static string FormatCount(SearchLocationCount count) => $"{count.Matched} / {count.Total}";

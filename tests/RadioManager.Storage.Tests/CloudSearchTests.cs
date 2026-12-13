@@ -74,6 +74,9 @@ public static class CloudSearchTests
             tx.Set(CloudRecords.TopicKey(target), topic with { Title = "Glass orchard", OriginalContent = "Neutral replacement", Revision = topic.Revision + 1 });
             return true;
         });
+        check(!(await textOnly.FilterAsync("Copper meadow")).TopicIds.Contains(target)
+            && (await textOnly.FilterAsync("Glass orchard")).TopicIds.Contains(target),
+            "workspace filter: committed title changes update textual membership on the next search");
         var stale = await search.SearchAsync("Orbital lantern");
         check(stale.Hits.All(h => h.Material.TopicId != target), "cloud search: edited material immediately rejects stale semantic evidence before reindexing");
         await Drain(index);
@@ -113,9 +116,15 @@ public static class CloudSearchTests
         {
             await workspace.MutateAsync((tx, _) => { tx.Set(CloudRecords.LocationKey(target), new CloudLocationRecord(target, folder, null, null)); return Task.FromResult(true); });
             check((await radio.AnswerAsync(new("locate", target.ToString()))).EndsWith(" — " + label, StringComparison.Ordinal), "locate reports the current presenter folder: " + label);
+            var movedFilter = await textOnly.FilterAsync("Glass orchard");
+            check(movedFilter.TopicIds.Contains(target) && movedFilter.FolderCounts[folder].Matched >= 1
+                && movedFilter.EpisodeCounts.GetValueOrDefault(historical).Matched == 0,
+                "workspace filter: a moved topic is counted in its current folder, not its former episode");
         }
         await workspace.MutateAsync((tx, ct) => { tx.Delete(CloudRecords.TopicKey(target)); tx.Delete(CloudRecords.LocationKey(target)); return Task.FromResult(true); });
         check((await changedModel.SearchAsync("Submarine beacon")).Hits.All(h => h.Material.TopicId != target), "cloud search: deleted material immediately rejects orphan vectors");
+        check(!(await textOnly.FilterAsync("Glass orchard")).TopicIds.Contains(target),
+            "workspace filter: deleted material disappears from filtered membership");
         await Drain(rebuilt);
         check(handler.ValidRequests > 0 && !handler.ContractViolation, "cloud embedding: production HTTP JSON, explicit model, credentials and single-vector contract exercised");
         foreach (var kind in new[] { "wrong-model", "dimensions", "zero", "count", "non-finite" })
