@@ -35,6 +35,16 @@ public static class CloudSearchTests
         var date = await textOnly.SearchAsync("2024-02-29");
         check(date.Hits.Any(h => h.Material.TopicId == target && h.Material.EpisodeId == historical && h.Material.EpisodeIsCurrent == false)
             && date.Hits.Any(h => h.Material.TopicId is null && h.Material.EpisodeId == historical), "cloud search: episode dates return topic and historical episode from the same committed snapshot");
+        var emptyEpisodeFilter = await textOnly.FilterAsync("Future ledger");
+        check(emptyEpisodeFilter.EpisodeIds.Contains(current)
+            && emptyEpisodeFilter.EpisodeCounts.GetValueOrDefault(current) == new SearchLocationCount(0, 0),
+            "workspace filter: standalone matching empty episode remains identifiable");
+        var sourceFilter = await textOnly.FilterAsync("WireZebra");
+        check(sourceFilter.TopicIds.Contains(target)
+            && sourceFilter.EpisodeCounts[historical].Matched == 1
+            && sourceFilter.EpisodeCounts[historical].Total >= 1
+            && !sourceFilter.Diagnostics.SemanticCoverageComplete,
+            "workspace filter: matching IDs and location totals share the same snapshot with textual fallback");
         var theme = await textOnly.SearchAsync("Tidal observatory");
         check(theme.Hits.Any(h => h.Material.TopicId == target && h.Material.MatchedFields.Contains("episode theme")), "cloud search: episode theme participates in topic text retrieval");
         var before = (await (await workspace.ReadAsync()).GetAsync<CloudTopicRecord>(CloudRecords.TopicKey(target)))!;
@@ -45,6 +55,9 @@ public static class CloudSearchTests
             "cloud search: genuine semantic-only hit with no lexical overlap");
         check(semantic.Diagnostics.SemanticAvailability.StartsWith("Available", StringComparison.Ordinal) && !semantic.Diagnostics.SemanticCoverageComplete
             && semantic.Diagnostics.Coverage.Contains(CloudVectorIndex.MaximumArchiveVectors.ToString(), StringComparison.Ordinal), "cloud search: bounded archive and incomplete semantic coverage are disclosed");
+        var semanticFilter = await search.FilterAsync("Orbital lantern");
+        check(semanticFilter.TopicIds.Contains(target) && semanticFilter.EpisodeCounts[historical].Matched >= 1,
+            "workspace filter: semantic-only topic is included in its actual episode");
         var cold = await new CloudSearchService(workspace, embedding, options).SearchAsync("Orbital lantern");
         check(cold.Hits.Any(h => h.Material.TopicId == target && h.SemanticScore > 0), "cloud search: cold service retrieves durable vectors without a resident vector server");
         var semanticEpisode = await search.SearchAsync("Ocean horizon");
@@ -287,6 +300,11 @@ public static class CloudSearchTests
             && comparison.Hits.Select(h => h.Material.TopicId).Order().SequenceEqual(new Guid?[] { written.Id, otherField.Id, beyondRawPage }.Order())
             && manualCap.Hits.Count == 100 && manualCap.Hits.All(h => h.Material.TopicId != beyondRawPage),
             "cloud comparison: over 100 filename-only matches do not crowd out independent lexical fallback");
+        var completeFilter = await textOnly.FilterAsync(query);
+        check(completeFilter.TopicIds.Count > 100 && completeFilter.TopicIds.Contains(beyondRawPage)
+            && completeFilter.FolderCounts[SystemFolder.Inbox].Matched >= 1
+            && !completeFilter.Diagnostics.CandidatesBounded,
+            "workspace filter: all lexical matches survive the ranked search limit, including another folder");
         var retained = (await topics.GetAsync(unrelated.Id))!;
         await using var saved = await topics.OpenAttachmentAsync(unrelated.Id, retained.Attachments.Single().Id);
         using var copy = new MemoryStream(); await saved.CopyToAsync(copy);
