@@ -265,6 +265,10 @@ async function assertAttachment(tile, present) {
     await picker.waitFor();
     check(await page.locator('.location-header h1').innerText() === 'Review', 'ambiguous rejection does not file the item without a choice');
     await picker.getByRole('button', {name: /Link to Archive cloud item/}).click();
+    await page.getByText('Action completed. The view has been refreshed.', {exact: true}).waitFor();
+    check(await page.locator('.location-header h1').innerText() === 'Review' && !(await ids()).includes(f.review),
+      'filing a duplicate leaves Review open and removes the moved story from its feed');
+    await location('Duplicates'); await select(f.review, 'Cloud review item');
     const original = page.getByRole('region', {name: 'Duplicate of', exact: true}).getByRole('link', {name: /Archive cloud item/});
     await original.waitFor();
     await checkFolderCards('Duplicates');
@@ -300,7 +304,10 @@ async function assertAttachment(tile, present) {
       && await page.locator('#search-query').inputValue() === 'editable',
       'Inbox uses the normal card feed and the same active search');
     await select(f.topic, 'Cloud editable item');
-    await page.getByRole('button', {name: 'Refresh', exact: true}).click();
+    await Promise.all([page.waitForFunction(() => document.querySelector('.refresh-button')?.disabled),
+      page.getByRole('button', {name: 'Refresh', exact: true}).click()]);
+    await page.waitForFunction(() => !document.querySelector('.refresh-button')?.disabled &&
+      document.querySelector('.topic-card.selected') !== null && !document.querySelector('#topic-title')?.disabled);
     await linkedCard.waitFor();
     check(await page.locator('#search-query').inputValue() === 'editable'
       && /1\s*\/\s*3/.test(await inboxCount.innerText()), 'refresh recomputes the active filter and retains the matching selection');
@@ -317,6 +324,7 @@ async function assertAttachment(tile, present) {
       && await count('Inbox') === 3 && await linkedCard.count() === 1,
       'clearing search restores complete feed, ordinary counters, reordering and matching selection');
     passed.push('Global search filters normal feeds, retains locations and order, exposes counts, handles embedding outage and protects drafts');
+    await historyToggle.click(); await historicalRows.first().waitFor({state: 'hidden'});
 
     await location('Inbox'); await select(f.topic, 'Cloud editable item');
     await checkFolderCards('Inbox');
@@ -382,7 +390,8 @@ async function assertAttachment(tile, present) {
 
     await add.click();
     await page.getByText('Action completed. The view has been refreshed.', {exact: true}).waitFor();
-    await page.waitForFunction(() => document.querySelector('.location-header h1')?.textContent === 'Current episode');
+    check(await page.locator('.location-header h1').innerText() === 'Inbox' && !(await ids()).includes(f.topic), 'adding a story leaves Inbox open and removes the moved card');
+    await location('Current episode');
     check((await ids()).join(',') === [f.running, f.topic].join(',') && await count('Inbox') === 2 && await regenerate.count() === 0, 'Add appends the existing Topic, updates the Inbox count and exposes no regeneration in the episode');
     await location('Inbox');
     check((await ids()).join() === arranged.filter(id => id !== f.topic).join() && (await positions(page)).join() === '1,2', 'remaining Inbox cards close the numbering gap after a departure');
@@ -550,7 +559,9 @@ async function assertAttachment(tile, present) {
     passed.push('Current append/reorder, dated airing/virtual rollover and historical-to-Inbox movement persist with one identity');
     check(hash(await (await context.request.get(f.origin + attachmentPath)).body()) === f.sha256, 'original attachment remains intact after editorial moves');
     await actions(); await page.getByRole('button', {name: 'Regenerate: clear FinalContent and start AI', exact: true}).click();
-    await page.waitForFunction(() => document.querySelector('.location-header h1')?.textContent === 'Processing' && document.querySelector('#topic-title')?.value === 'Other presenter title');
+    await page.getByText('Action completed. The view has been refreshed.', {exact: true}).waitFor();
+    check(await page.locator('.location-header h1').innerText() === 'Inbox' && !(await ids()).includes(f.topic), 'regeneration leaves Inbox open');
+    await location('Processing'); await select(f.topic, 'Other presenter title');
     await regenerate.click();
     await page.getByText('Queued to regenerate the lead text and title.', {exact: true}).waitFor();
     await page.goto(leadUrl);
@@ -569,6 +580,9 @@ async function assertAttachment(tile, present) {
     passed.push('A missing title holds the story in Processing; explicit retry retains originals and releases only a titled result');
 
     await actions(); await page.getByRole('button', {name: 'Regenerate: clear FinalContent and start AI', exact: true}).click();
+    await page.getByText('Action completed. The view has been refreshed.', {exact: true}).waitFor();
+    check(await page.locator('.location-header h1').innerText() === 'Inbox' && !(await ids()).includes(f.topic), 'regeneration leaves Inbox open');
+    await location('Processing'); await select(f.topic, 'Ferry service resumes');
     await regenerate.click(); await page.getByText('Queued to regenerate the lead text and title.', {exact: true}).waitFor();
     await signal('hold-for-comparison'); await page.goto(leadUrl); await linkedCard.waitFor();
     await page.getByText('Fallback at source fidelity check:', {exact: true}).waitFor();
@@ -594,7 +608,11 @@ async function assertAttachment(tile, present) {
       await actions();
       await page.getByRole('button', {name: 'Move to Rejected', exact: true}).click();
       await page.getByText('Story moved to Rejected.', {exact: true}).waitFor();
-      check(await page.locator('.location-header h1').innerText() === 'Rejected' && await page.locator(`.topic-card.selected[data-topic-id="${id}"]`).isVisible(), previous + ' moves the same story into Rejected');
+      check(await page.locator('.location-header h1').innerText() === previous && !(await ids()).includes(id), 'filing leaves ' + previous + ' open');
+      await location('Rejected');
+      await row(page, id).locator('.topic-card').click();
+      await page.locator(`.topic-card.selected[data-topic-id="${id}"]`).waitFor();
+      check((await ids()).includes(id), previous + ' moves the same story into Rejected');
       await checkFolderCards('Rejected');
     }
     await reject(f.review, 'Duplicates');
@@ -607,6 +625,8 @@ async function assertAttachment(tile, present) {
     await actions(); await page.locator('#move-destination').selectOption('folder:ParsingErrors');
     await page.getByRole('button', {name: 'Move', exact: true}).click();
     await page.getByText('Action completed. The view has been refreshed.', {exact: true}).waitFor();
+    check(await page.locator('.location-header h1').innerText() === 'Rejected' && !(await ids()).includes(markedId), 'filing leaves Rejected open');
+    await location('Parsing Errors'); await select(markedId, markedTitle);
     await checkFolderCards('Parsing Errors');
     check(await count('Rejected') === 1 && await count('Parsing Errors') === 1, 'filing updates both counts');
     await reject(markedId, 'Parsing Errors');
@@ -638,7 +658,8 @@ async function assertAttachment(tile, present) {
       await page.locator('#move-destination').selectOption(destination);
       await page.locator('.move-controls').getByRole('button', {name: /^Move( and cancel AI)?$/}).click();
       await page.getByText('Action completed. The view has been refreshed.', {exact: true}).waitFor();
-      await pictureCard.waitFor();
+      check(!(await ids()).includes(picture.id), 'filing removes the picture from the source feed');
+      await page.goto(pictureUrl); await pictureCard.waitFor();
     }
     await movePicture('episode:' + f.archiveEpisode);
     await page.getByText('Previous attempt retained the picture without preparing a story', {exact: true}).waitFor();
@@ -658,7 +679,8 @@ async function assertAttachment(tile, present) {
     await actions();
     await page.getByRole('button', {name: 'Regenerate: clear FinalContent and start AI', exact: true}).click();
     await page.getByText('Action completed. The view has been refreshed.', {exact: true}).waitFor();
-    await pictureCard.waitFor();
+    check(await page.locator('.location-header h1').innerText() === 'Raw Input' && !(await ids()).includes(picture.id), 'regeneration leaves Raw Input open');
+    await page.goto(pictureUrl); await pictureCard.waitFor();
     check(await page.locator('.location-header h1').innerText() === 'Processing' && await pictureHelp.count() === 0, 'normal regeneration moves the same story into Processing and withdraws the waiting-text guidance');
     await signal('assert-picture-regenerated');
     await checkFolderCards('Processing');
